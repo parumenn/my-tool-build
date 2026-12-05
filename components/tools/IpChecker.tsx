@@ -23,7 +23,10 @@ const IpChecker: React.FC = () => {
     try {
         // Correct path to the existing backend script: public/backend/port_check.php
         // Also corrected parameter name from 'host' to 'ip' to match PHP script ($_GET['ip'])
-        const res = await fetch(`./backend/port_check.php?ip=${ip}&port=${targetPort}`);
+        // 診断系エンドポイントは管理者認証必須（SSRF対策）。管理者ログイン済みの
+        // 場合は保存済みトークンを付与する。
+        const adminToken = sessionStorage.getItem('admin_token');
+        const res = await fetch(`./backend/port_check.php?ip=${ip}&port=${targetPort}`, adminToken ? { headers: { 'X-Admin-Token': adminToken } } : undefined);
         if (res.ok) {
             const data = await res.json();
             // PHP returns { status: 'open' | 'closed' | 'error', ... }

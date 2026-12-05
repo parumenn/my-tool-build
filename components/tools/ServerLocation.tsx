@@ -178,7 +178,10 @@ const ServerLocation: React.FC = () => {
 
     try {
       let hostname = traceInput.replace(/^https?:\/\//, '').replace(/\/.*$/, '');
-      const response = await fetch(`./backend/traceroute.php?host=${hostname}`);
+      // 診断系エンドポイントは管理者認証必須（SSRF対策）。管理者ログイン済みの
+      // 場合は保存済みトークンを付与する。
+      const adminToken = sessionStorage.getItem('admin_token');
+      const response = await fetch(`./backend/traceroute.php?host=${hostname}`, adminToken ? { headers: { 'X-Admin-Token': adminToken } } : undefined);
       const text = await response.text();
       
       let json;
