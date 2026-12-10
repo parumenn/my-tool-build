@@ -51,6 +51,14 @@ const About: React.FC = () => {
             当サイトは個人開発によって運営されており、すべての機能を完全無料で提供しています。<br/>
             サーバー維持費および開発費のために、一部の画面で広告を表示させていただいております。ご利用の皆様にはご不便をおかけすることもあるかと存じますが、サービスの継続的な改善と維持のため、ご理解いただけますと幸いです。
           </p>
+
+          <h3 className="text-xl font-bold mt-8 mb-4 text-slate-800 dark:text-white">
+            運営者情報
+          </h3>
+          <p>
+            運営者：ここにゃす<br/>
+            お問い合わせは、ポータルサイトの<a href="https://parumenn.com/contact.html" target="_blank" rel="noopener noreferrer" className="text-blue-600 dark:text-blue-400 hover:underline">お問い合わせページ</a>からお願いいたします。
+          </p>
         </div>
       </div>
       <AdBanner />

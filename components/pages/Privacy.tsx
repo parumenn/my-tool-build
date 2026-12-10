@@ -13,7 +13,7 @@ const Privacy: React.FC = () => {
         </h2>
         
         <div className="prose dark:prose-invert max-w-none text-sm leading-relaxed">
-          <p className="font-bold">制定日: 2026年1月20日（改定日: 2026年11月24日）</p>
+          <p className="font-bold">制定日: 2026年1月20日（改定日: 2026年12月11日）</p>
           <p>
             当サイト（まいつーる）における、ユーザーの個人情報の取扱いについて、以下のとおりプライバシーポリシー（以下、「本ポリシー」といいます。）を定めます。
           </p>
@@ -39,11 +39,11 @@ const Privacy: React.FC = () => {
             <Cookie size={20} /> 2. 広告配信とCookieについて
           </h3>
           <p>
-            当サイトでは、第三者配信の広告サービス（Google AdSense）を利用しています。<br/>
-            このような広告配信事業者は、ユーザーの興味に応じた商品やサービスの広告を表示するため、当サイトや他サイトへのアクセスに関する情報「Cookie」（氏名、住所、メール アドレス、電話番号は含まれません）を使用することがあります。
+            当サイトでは、Google AdSense等の広告配信サービスは利用していません。<br/>
+            一部の画面では、第三者が配信する広告を表示する場合があります。広告配信事業者は、広告の表示や効果測定のため、当サイトや他サイトへのアクセスに関する情報「Cookie」（氏名、住所、メール アドレス、電話番号は含まれません）を使用することがあります。
           </p>
           <p className="mt-2">
-            Cookieを無効にする設定およびGoogleアドセンスに関する詳細は<a href="https://policies.google.com/technologies/ads?hl=ja" target="_blank" rel="noopener noreferrer" className="text-blue-600 dark:text-blue-400 hover:underline">Googleのポリシーと規約</a>をご覧ください。
+            Cookieは、お使いのブラウザの設定により無効化することができます。無効化した場合、一部の広告や機能が正しく表示されないことがあります。
           </p>
 
           <h3 className="text-lg font-bold mt-8 mb-4 border-b pb-2 dark:border-gray-700 flex items-center gap-2">
