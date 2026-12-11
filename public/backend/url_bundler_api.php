@@ -24,6 +24,24 @@ if (!file_exists($DATA_DIR)) {
 
 $action = $_GET['action'] ?? '';
 
+// MYT-04: バンドルIDは新規発行分から128bitにする。従来の32bit ID
+// （8桁16進数）は既存バンドルの読み取り互換のため get でのみ許可する。
+function bundle_valid_id($id, $allowLegacy) {
+    if (!is_string($id)) return false;
+    if (preg_match('/^[a-f0-9]{32}$/', $id)) return true;
+    return $allowLegacy && preg_match('/^[a-f0-9]{8}$/', $id) === 1;
+}
+
+// 削除トークンを持たない既存バンドル（移行前）の削除は管理者のみ。
+// admin_api と同じ active_tokens.json + X-Admin-Token で判定する。
+function bundle_is_admin() {
+    $tokensFile = __DIR__ . '/data/active_tokens.json';
+    if (!file_exists($tokensFile)) return false;
+    $tokens = json_decode(file_get_contents($tokensFile), true) ?: [];
+    $token = $_SERVER['HTTP_X_ADMIN_TOKEN'] ?? '';
+    return $token !== '' && isset($tokens[$token]) && $tokens[$token] > time();
+}
+
 // --- Action: Save Bundle ---
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save') {
     $input = json_decode(file_get_contents('php://input'), true);
@@ -54,8 +72,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save') {
         exit;
     }
 
-    // ID生成 (ランダム8文字)
-    $id = bin2hex(random_bytes(4));
+    // ID生成 (128bit) と削除トークン生成 (256bit, ハッシュのみ保存)
+    $id = bin2hex(random_bytes(16));
+    $deleteToken = bin2hex(random_bytes(32));
     $filename = $DATA_DIR . '/' . $id . '.json';
     
     // 保存期間設定 (デフォルト365日, 最大365日)
@@ -65,20 +84,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save') {
     
     $expireSeconds = $expireDays * 24 * 60 * 60;
 
-    // データ構築
+    // データ構築（削除トークンは平文を保存せず SHA-256 ハッシュのみ）
     $data = [
         'id' => $id,
         'title' => $input['title'] ?? 'URLまとめ',
         'urls' => $validUrls,
         'auto_redirect' => !empty($input['auto_redirect']), // 自動リダイレクト設定
+        'delete_token_hash' => hash('sha256', $deleteToken),
         'created_at' => time(),
         'expires_at' => time() + $expireSeconds
     ];
 
     if (file_put_contents($filename, json_encode($data, JSON_UNESCAPED_UNICODE))) {
+        // 削除トークンはこの作成レスポンスで一度だけ返す
         echo json_encode([
             'status' => 'success',
             'id' => $id,
+            'delete_token' => $deleteToken,
             'count' => count($validUrls),
             'expires_at' => date('Y-m-d H:i:s', $data['expires_at'])
         ]);
@@ -92,9 +114,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save') {
 // --- Action: Get Bundle ---
 if ($_SERVER['REQUEST_METHOD'] === 'GET' && $action === 'get') {
     $id = $_GET['id'] ?? '';
-    
-    // IDのバリデーション (英数字のみ)
-    if (!preg_match('/^[a-f0-9]{8}$/', $id)) {
+
+    // IDのバリデーション (新規32桁 / 既存8桁の両方を許可)
+    if (!bundle_valid_id($id, true)) {
         http_response_code(400);
         echo json_encode(['error' => 'Invalid ID format']);
         exit;
@@ -104,7 +126,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && $action === 'get') {
 
     if (file_exists($filename)) {
         $content = json_decode(file_get_contents($filename), true);
-        
+        // 削除トークンのハッシュは外部に出さない
+        unset($content['delete_token_hash']);
+
         // 期限切れチェック
         if (isset($content['expires_at']) && $content['expires_at'] < time()) {
             @unlink($filename);
@@ -126,9 +150,10 @@ if (($_SERVER['REQUEST_METHOD'] === 'POST' || $_SERVER['REQUEST_METHOD'] === 'DE
     // POST body または GETパラメータからIDを取得
     $input = json_decode(file_get_contents('php://input'), true);
     $id = $input['id'] ?? $_GET['id'] ?? '';
+    $deleteToken = $input['delete_token'] ?? '';
 
     // IDのバリデーション
-    if (!preg_match('/^[a-f0-9]{8}$/', $id)) {
+    if (!bundle_valid_id($id, true)) {
         http_response_code(400);
         echo json_encode(['error' => 'Invalid ID format']);
         exit;
@@ -137,6 +162,23 @@ if (($_SERVER['REQUEST_METHOD'] === 'POST' || $_SERVER['REQUEST_METHOD'] === 'DE
     $filename = $DATA_DIR . '/' . $id . '.json';
 
     if (file_exists($filename)) {
+        // MYT-04: 削除には作成時に発行した削除トークンが必須。
+        // トークンを持たない既存バンドルは管理者トークンでのみ削除できる。
+        $record = json_decode(file_get_contents($filename), true) ?: [];
+        if (!empty($record['delete_token_hash'])) {
+            $suppliedHash = is_string($deleteToken) && $deleteToken !== ''
+                ? hash('sha256', $deleteToken) : '';
+            if ($suppliedHash === '' || !hash_equals($record['delete_token_hash'], $suppliedHash)) {
+                http_response_code(403);
+                echo json_encode(['error' => 'Delete token required']);
+                exit;
+            }
+        } elseif (!bundle_is_admin()) {
+            http_response_code(403);
+            echo json_encode(['error' => 'Admin authentication required for legacy bundles']);
+            exit;
+        }
+
         if (@unlink($filename)) {
             echo json_encode(['status' => 'success', 'message' => 'Deleted']);
         } else {

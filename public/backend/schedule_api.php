@@ -23,6 +23,22 @@ if (!file_exists($DATA_DIR)) {
 
 $action = $_GET['action'] ?? '';
 
+// MYT-02: 全アクション共通のID検証とトークン照合。
+// IDは16桁16進数以外を一切受け付けない（'../admin_config' 等の
+// パストラバーサルで data/ 内の他ファイルを指すことを防ぐ）。
+// トークン照合は hash_equals を使い、保存側に admin_token が無い
+// レコードや、空トークンの送信は必ず不一致として拒否する
+// （空文字同士の一致で他ファイルを削除できてしまう問題の対策）。
+function sched_valid_id($id) {
+    return is_string($id) && preg_match('/^[a-f0-9]{16}$/', $id) === 1;
+}
+function sched_token_ok($data, $token) {
+    $stored = $data['admin_token'] ?? '';
+    return is_string($stored) && $stored !== ''
+        && is_string($token) && $token !== ''
+        && hash_equals($stored, $token);
+}
+
 // --- Action: Create Event ---
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'create') {
     $input = json_decode(file_get_contents('php://input'), true);
@@ -98,6 +114,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'auth') {
     $id = $input['id'] ?? '';
     $password = $input['password'] ?? '';
 
+    if (!sched_valid_id($id)) {
+        http_response_code(400); echo json_encode(['error' => 'Invalid ID']); exit;
+    }
+
     $filename = $DATA_DIR . '/' . $id . '.json';
     if (file_exists($filename)) {
         $data = json_decode(file_get_contents($filename), true);
@@ -126,7 +146,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'update') {
     $input = json_decode(file_get_contents('php://input'), true);
     $id = $input['id'] ?? '';
     $token = $input['token'] ?? '';
-    
+
+    if (!sched_valid_id($id)) {
+        http_response_code(400); echo json_encode(['error' => 'Invalid ID']); exit;
+    }
+
     $filename = $DATA_DIR . '/' . $id . '.json';
     if (!file_exists($filename)) {
         http_response_code(404); echo json_encode(['error' => 'Not Found']); exit;
@@ -139,7 +163,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'update') {
         $data = json_decode($content, true);
         
         // 権限チェック
-        if (($data['admin_token'] ?? '') !== $token) {
+        if (!sched_token_ok($data, $token)) {
             flock($fp, LOCK_UN);
             fclose($fp);
             http_response_code(403); 
@@ -220,8 +244,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'answer') {
         fwrite($fp, json_encode($data, JSON_UNESCAPED_UNICODE));
         flock($fp, LOCK_UN);
         fclose($fp);
-        
-        echo json_encode(['status' => 'success', 'data' => $data]);
+
+        // MYT-03: レスポンスに admin_token / password_hash を含めない
+        // （回答しただけで主催者権限が漏れる問題の対策。状態のみ返す）
+        echo json_encode(['status' => 'success']);
     } else {
         http_response_code(503); echo json_encode(['error' => 'Busy']);
     }
@@ -234,10 +260,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'delete') {
     $id = $input['id'] ?? '';
     $token = $input['token'] ?? '';
 
+    if (!sched_valid_id($id)) {
+        http_response_code(400); echo json_encode(['error' => 'Invalid ID']); exit;
+    }
+
     $filename = $DATA_DIR . '/' . $id . '.json';
     if (file_exists($filename)) {
         $data = json_decode(file_get_contents($filename), true);
-        if (($data['admin_token'] ?? '') === $token) {
+        if (sched_token_ok($data, $token)) {
             unlink($filename);
             echo json_encode(['status' => 'success']);
         } else {

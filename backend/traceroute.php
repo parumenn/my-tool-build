@@ -188,11 +188,9 @@ if (empty($hops)) {
     // If no hops, check if command failed completely
     if ($returnVar === 127 || (count($output) === 0 && $returnVar !== 0) || (count($output) > 0 && strpos($output[0], 'not found') !== false)) {
         http_response_code(500);
+        // MYT-13: 実行コマンドや生出力をレスポンスに含めない
         echo json_encode([
-            'error' => 'Traceroute command failed or not installed.',
-            'detail' => 'Please run: sudo apt-get install traceroute (or inetutils-traceroute)',
-            'debug_cmd' => $command,
-            'output' => $output
+            'error' => 'Traceroute command failed or not installed.'
         ]);
         exit;
     }

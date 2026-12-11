@@ -170,10 +170,15 @@ async function handleWsMessage(conn, entry, msg) {
       const encoder = encoding.createEncoder();
       encoding.writeVarUint(encoder, messageSync);
       const syncMessageType = syncProtocol.readSyncMessage(decoder, encoder, entry.doc, conn);
-      if (syncMessageType === syncProtocol.messageYjsSyncStep2) {
-        const text = entry.doc.getText('content').toString();
-        if (text.length > MAX_TEXT_LENGTH && !conn._readOnly) {
-          // 上限超過は接続を閉じる（簡易ガード）
+      // MYT-11: テキスト上限を実際に効かせる（以前は空の if で無効だった）。
+      // 上限を超えたら超過分を切り捨ててから接続を閉じ、永続化される
+      // ドキュメント自体も上限内に保つ。
+      if (!conn._readOnly) {
+        const ytext = entry.doc.getText('content');
+        if (ytext.length > MAX_TEXT_LENGTH) {
+          entry.doc.transact(() => { ytext.delete(MAX_TEXT_LENGTH, ytext.length - MAX_TEXT_LENGTH); });
+          try { conn.close(4413, 'text too long'); } catch {}
+          return;
         }
       }
       if (encoding.length(encoder) > 1) send(conn, encoding.toUint8Array(encoder));
@@ -194,6 +199,32 @@ async function handleWsMessage(conn, entry, msg) {
     console.error('ws message error', e);
   }
 }
+
+// ---------------- レート制限（MYT-11） ----------------
+// 経路は 利用者 → Cloudflare → F5 ingress → 本サーバ。CF-Connecting-IP は
+// Cloudflare が実クライアントIPで上書きする値なのでそれを優先し、
+// 無ければ接続元アドレスを使う（X-Forwarded-For 先頭は信用しない）。
+function clientIp(req) {
+  const cf = req.headers['cf-connecting-ip'];
+  if (cf) return String(cf).split(',')[0].trim();
+  return req.socket.remoteAddress || 'unknown';
+}
+// key -> { count, resetAt } の単純な固定ウィンドウカウンタ
+const rateBuckets = new Map();
+function rateLimit(key, limit, windowMs) {
+  const now = Date.now();
+  let b = rateBuckets.get(key);
+  if (!b || b.resetAt <= now) {
+    b = { count: 0, resetAt: now + windowMs };
+    rateBuckets.set(key, b);
+  }
+  b.count++;
+  return b.count <= limit;
+}
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, b] of rateBuckets) if (b.resetAt <= now) rateBuckets.delete(k);
+}, 10 * 60 * 1000);
 
 // ---------------- 認証トークン（パスワード参加用） ----------------
 const joinTokens = new Map(); // token -> { roomId, expires }
@@ -233,6 +264,10 @@ const server = http.createServer(async (req, res) => {
     if (p === '/healthz') return json(res, 200, { ok: true });
 
     if (req.method === 'POST' && p === '/collab-api/rooms') {
+      // MYT-11: 部屋作成の乱用（ストレージ枯渇）防止に IP 単位で制限
+      if (!rateLimit('create:' + clientIp(req), 10, 60 * 60 * 1000)) {
+        return json(res, 429, { error: 'rate_limited' });
+      }
       const body = await readBody(req);
       const retention = RETENTION_MS.hasOwnProperty(body.retention) ? body.retention : '7d';
       const id = newId();
@@ -269,6 +304,10 @@ const server = http.createServer(async (req, res) => {
         });
       }
       if (req.method === 'POST' && m[2] === 'join') {
+        // MYT-11: パスワード総当たり防止に IP 単位で参加試行を制限
+        if (!rateLimit('join:' + clientIp(req), 20, 10 * 60 * 1000)) {
+          return json(res, 429, { error: 'rate_limited' });
+        }
         const body = await readBody(req);
         if (!meta.passHash) return json(res, 200, { joinToken: null });
         if (body.password && verifyPassword(String(body.password), meta.passHash)) {

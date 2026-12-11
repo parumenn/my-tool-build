@@ -1,13 +1,25 @@
 
 import React, { useState } from 'react';
 import { FileType, Eye, Info, ShieldCheck, Zap } from 'lucide-react';
+import DOMPurify from 'dompurify';
 
 const MarkdownEditor: React.FC = () => {
   const [markdown, setMarkdown] = useState<string>('# Hello Markdown\n\n- Write markdown on the left\n- See preview on the right\n\n```javascript\nconsole.log("Hello");\n```');
 
+  // MYT-14: パーサ出力をそのまま innerHTML に渡さず、HtmlEditor と
+  // 同じ DOMPurify プロファイルでサニタイズしてから描画する
+  const sanitizeHtml = (dirty: string) => {
+    // @ts-ignore
+    const sanitizer = typeof DOMPurify === 'function' ? DOMPurify(window) : DOMPurify;
+    return sanitizer.sanitize(dirty, {
+        ALLOWED_TAGS: ['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'span', 'div', 'ul', 'ol', 'li', 'b', 'i', 'u', 'strong', 'em', 'br', 'hr', 'a', 'img', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'pre', 'code', 'blockquote', 'button', 'input', 'form', 'label', 'select', 'option'],
+        ALLOWED_ATTR: ['class', 'style', 'href', 'src', 'alt', 'title', 'target', 'width', 'height', 'type', 'value', 'placeholder', 'checked', 'selected', 'disabled', 'readonly'],
+    });
+  };
+
   // Simple parser for demo
   const parseMarkdown = (text: string) => {
-    return text
+    return sanitizeHtml(text
       .replace(/^# (.*$)/gim, '<h1 class="text-3xl font-bold mb-4 border-b pb-2">$1</h1>')
       .replace(/^## (.*$)/gim, '<h2 class="text-2xl font-bold mb-3 border-b pb-1">$1</h2>')
       .replace(/^### (.*$)/gim, '<h3 class="text-xl font-bold mb-2">$1</h3>')
@@ -16,7 +28,7 @@ const MarkdownEditor: React.FC = () => {
       .replace(/```([^`]+)```/gim, '<pre class="bg-gray-800 text-white p-4 rounded-lg my-4 overflow-x-auto"><code>$1</code></pre>')
       .replace(/`([^`]+)`/gim, '<code class="bg-gray-100 dark:bg-gray-700 px-1 rounded font-mono text-sm">$1</code>')
       .replace(/\n$/gim, '<br />')
-      .replace(/^- (.*$)/gim, '<li class="ml-4 list-disc">$1</li>');
+      .replace(/^- (.*$)/gim, '<li class="ml-4 list-disc">$1</li>'));
   };
 
   return (

@@ -31,9 +31,23 @@ function save_json($file, $data) {
     file_put_contents($file, json_encode($data, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT), LOCK_EX);
 }
 function get_client_ip() {
-    if (!empty($_SERVER['HTTP_CLIENT_IP'])) return $_SERVER['HTTP_CLIENT_IP'];
-    if (!empty($_SERVER['HTTP_X_FORWARDED_FOR'])) return explode(',', $_SERVER['HTTP_X_FORWARDED_FOR'])[0];
-    return $_SERVER['REMOTE_ADDR'];
+    // MYT-05: クライアントが自由に付けられるヘッダは信用しない。
+    // HTTP_CLIENT_IP と X-Forwarded-For の先頭要素はどちらも送信者が
+    // 任意に偽装できるため、IP単位の制御（管理者ログインの3回ブロック、
+    // DOSブロックリスト、アクセスログ）が無効化されてしまう。
+    //
+    // このデプロイの経路は「利用者 → Cloudflare → F5 ingress → Apache」で、
+    // Cloudflare は CF-Connecting-IP を必ず実クライアントIPで上書きし、
+    // 利用者が CF-Connecting-IP を自ら付けたリクエストは Cloudflare 側で
+    // 403 (error 1000) になることを 2026-12-11 に実測で確認した。
+    // ingress はこのヘッダをそのまま通すため、Apache が見る
+    // CF-Connecting-IP は実クライアントIPとして扱える。
+    // ヘッダが無い場合（Cloudflare を経由しない内部アクセス等）は
+    // REMOTE_ADDR にフォールバックする。
+    if (!empty($_SERVER['HTTP_CF_CONNECTING_IP'])) {
+        return trim(explode(',', $_SERVER['HTTP_CF_CONNECTING_IP'])[0]);
+    }
+    return $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
 }
 
 // Polyfill for getallheaders
@@ -133,14 +147,19 @@ function run_security_check($is_api = false) {
     $ip = get_client_ip();
 
     // Config読み込み
+    // MYT-06: デフォルトパスワードでの初期化は絶対に行わない。
+    // admin_config.json が存在しない場合はファイルを作らず、管理者機能は
+    // 無効（password_hash が空）のままにする。初期パスワードは運用者が
+    // サーバ上で直接設定するまでログインできない（fail closed）。
     $default_config = [
-        'password_hash' => password_hash('admin123', PASSWORD_DEFAULT),
+        'password_hash' => '',
         'smtp_host' => '', 'smtp_port' => 587, 'smtp_user' => '', 'smtp_pass' => '', 'alert_email' => '',
         'dos_patterns' => [['count' => 30, 'seconds' => 30, 'block_minutes' => 15]],
         'dos_notify_enabled' => true
     ];
-    if (!file_exists($CONFIG_FILE)) save_json($CONFIG_FILE, $default_config);
-    $config = array_merge($default_config, load_json($CONFIG_FILE));
+    $config = file_exists($CONFIG_FILE)
+        ? array_merge($default_config, load_json($CONFIG_FILE))
+        : $default_config;
 
     // Blocked IP チェック (期限切れは除外して読み込み)
     $blocked = load_json($BLOCKED_IPS_FILE);

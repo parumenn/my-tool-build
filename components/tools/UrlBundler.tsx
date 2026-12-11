@@ -18,6 +18,7 @@ interface HistoryItem {
   url: string;
   urls?: string[]; // 保存されたURLリスト
   expireDays?: number;
+  deleteToken?: string; // 作成時に一度だけ発行される削除トークン（サーバー削除に必須）
 }
 
 const SideAd = () => {
@@ -197,13 +198,15 @@ const UrlBundler: React.FC = () => {
       setGeneratedUrl(newUrl);
 
       // Add to history (save URLs locally as well)
+      // 削除トークンは作成レスポンスで一度だけ返るので履歴（localStorage）に保持する
       const newHistoryItem: HistoryItem = {
         id: data.id,
         title: title || 'URLまとめ',
         createdAt: new Date().toLocaleDateString(),
         url: newUrl,
         urls: validUrls, // Save content for restoration
-        expireDays: expireDays
+        expireDays: expireDays,
+        deleteToken: data.delete_token
       };
       setHistory(prev => [newHistoryItem, ...prev]);
 
@@ -217,18 +220,24 @@ const UrlBundler: React.FC = () => {
   const handleDeleteHistory = async (id: string) => {
     if (!confirm('このURLを削除（無効化）しますか？\nサーバーからもデータが削除され、アクセスできなくなります。')) return;
 
-    // UIから先に消す（楽観的更新）
-    setHistory(prev => prev.filter(item => item.id !== id));
+    const item = history.find(h => h.id === id);
 
     try {
-      await fetch('./backend/url_bundler_api.php?action=delete', {
+      const res = await fetch('./backend/url_bundler_api.php?action=delete', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id })
+        body: JSON.stringify({ id, delete_token: item?.deleteToken ?? '' })
       });
+      if (res.status === 403) {
+        // 削除トークンの無い古いまとめはサーバー側で削除できない（管理者のみ可能）
+        alert('このまとめは削除トークンが発行されていないため、ここからは削除できません。\n履歴からのみ削除します。');
+      } else if (!res.ok) {
+        throw new Error('delete failed');
+      }
+      setHistory(prev => prev.filter(h => h.id !== id));
     } catch (e) {
       console.error('Delete failed', e);
-      alert('削除処理中にエラーが発生しましたが、履歴からは削除されました。');
+      alert('削除処理中にエラーが発生しました。');
     }
   };
 

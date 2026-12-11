@@ -94,6 +94,14 @@ $input = json_decode(file_get_contents('php://input'), true);
 $response = ['status' => 'error'];
 
 if ($action === 'login') {
+    // MYT-06: 管理者パスワードが未設定（admin_config.json が無い/空）の
+    // 間はログイン自体を無効化する。デフォルトパスワードは存在しない。
+    if (empty($config['password_hash'])) {
+        http_response_code(503);
+        header("Content-Type: application/json; charset=UTF-8");
+        echo json_encode(['error' => '管理者パスワードが未設定です。サーバ上で admin_config.json を設定してください。']);
+        exit;
+    }
     $failures = load_json($FAILURES_FILE);
     $maxAttempts = 3;
     $blockDuration = 30 * 60; // 30分

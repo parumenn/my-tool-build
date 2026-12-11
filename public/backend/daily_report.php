@@ -1,4 +1,11 @@
 <?php
+// MYT-13: 日次レポートは CLI / cron 専用。Web 経由では実行しない
+// （無認証で SMTP 認証情報を使ったメール送信が発火してしまうため）。
+if (php_sapi_name() !== 'cli') {
+    http_response_code(403);
+    exit("Forbidden: CLI only.\n");
+}
+
 // JSONレスポンスなどは使わないが、念のためエラー抑制
 error_reporting(E_ALL & ~E_NOTICE & ~E_DEPRECATED);
 ini_set('display_errors', 0);
